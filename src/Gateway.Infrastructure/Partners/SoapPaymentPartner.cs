@@ -44,7 +44,7 @@ public sealed class SoapPaymentPartner(HttpClient http) : IPaymentPartner
                 ? new ChargeResult(ChargeOutcome.Approved, transactionId)
                 : new ChargeResult(ChargeOutcome.Unknown);
         }
-        catch (HttpRequestException ex) when (ex.HttpRequestError is HttpRequestError.ConnectionError)
+        catch (HttpRequestException ex) when (ex.HttpRequestError is HttpRequestError.ConnectionError or HttpRequestError.NameResolutionError)
         {
             return new ChargeResult(ChargeOutcome.Unavailable);
         }

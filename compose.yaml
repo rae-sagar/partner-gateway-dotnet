@@ -1,0 +1,51 @@
+services:
+  gateway:
+    build:
+      context: .
+      args:
+        PROJECT: src/Gateway.Api
+        APP: Gateway.Api
+    ports:
+      - "5100:8080"
+    environment:
+      Redis__Connection: redis:6379
+      Partners__Rest__BaseUrl: http://rest-partner:8080
+      Partners__Soap__BaseUrl: http://soap-partner:8080
+      Webhooks__Secrets__rest: ${REST_WEBHOOK_SECRET:-local-demo-secret}
+    depends_on:
+      redis:
+        condition: service_healthy
+      rest-partner:
+        condition: service_started
+      soap-partner:
+        condition: service_started
+
+  rest-partner:
+    build:
+      context: .
+      args:
+        PROJECT: partners/FakePartner.Rest
+        APP: FakePartner.Rest
+
+  soap-partner:
+    build:
+      context: .
+      args:
+        PROJECT: partners/FakePartner.Soap
+        APP: FakePartner.Soap
+
+  redis:
+    image: redis:7-alpine
+    command: redis-server --appendonly yes
+    ports:
+      - "127.0.0.1:6379:6379"
+    volumes:
+      - redis-data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 2s
+      timeout: 2s
+      retries: 15
+
+volumes:
+  redis-data:
