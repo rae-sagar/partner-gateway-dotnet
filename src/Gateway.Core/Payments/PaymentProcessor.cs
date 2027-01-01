@@ -16,8 +16,10 @@ public sealed class PaymentProcessor(IPaymentPartner partner)
 
             case ChargeOutcome.Declined:
             case ChargeOutcome.Unavailable:
+            case ChargeOutcome.Unsupported:
                 payment.MarkFailed();
                 break;
         }
     }
 }
+

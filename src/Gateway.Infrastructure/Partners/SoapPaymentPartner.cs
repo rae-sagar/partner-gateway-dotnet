@@ -17,7 +17,7 @@ public sealed class SoapPaymentPartner(HttpClient http) : IPaymentPartner
     {
         var amount = ToPartnerAmount(payment.Amount);
         if (amount is null)
-            return new ChargeResult(ChargeOutcome.Unavailable);
+            return new ChargeResult(ChargeOutcome.Unsupported);
 
         var envelope = new XElement(Soap + "Envelope",
             new XElement(Soap + "Body",
@@ -61,3 +61,4 @@ public sealed class SoapPaymentPartner(HttpClient http) : IPaymentPartner
         _ => null
     };
 }
+

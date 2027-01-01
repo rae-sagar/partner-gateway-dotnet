@@ -26,11 +26,23 @@ builder.Services.AddHttpClient<SoapPaymentPartner>(http =>
     http.Timeout = TimeSpan.FromSeconds(10);
 });
 
-builder.Services.AddTransient<IPaymentPartner>(services => config["Partners:Active"] switch
+builder.Services.AddSingleton(TimeProvider.System);
+builder.Services.AddSingleton<PartnerCircuitBreakers>();
+
+builder.Services.AddTransient<IPaymentPartner>(services =>
 {
-    "rest" => services.GetRequiredService<RestPaymentPartner>(),
-    "soap" => services.GetRequiredService<SoapPaymentPartner>(),
-    var other => throw new InvalidOperationException($"Unknown partner '{other}'.")
+    IPaymentPartner partner = config["Partners:Active"] switch
+    {
+        "rest" => services.GetRequiredService<RestPaymentPartner>(),
+        "soap" => services.GetRequiredService<SoapPaymentPartner>(),
+        var other => throw new InvalidOperationException($"Unknown partner '{other}'.")
+    };
+
+    var withRetries = new RetryingPaymentPartner(
+        partner, services.GetRequiredService<ILogger<RetryingPaymentPartner>>());
+
+    return new CircuitBreakingPaymentPartner(
+        withRetries, services.GetRequiredService<PartnerCircuitBreakers>());
 });
 
 builder.Services.AddTransient<PaymentProcessor>();
