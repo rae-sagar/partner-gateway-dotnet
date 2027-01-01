@@ -1,41 +1,36 @@
+using Gateway.Core.Partners;
+using Gateway.Core.Payments;
+using Gateway.Infrastructure.Partners;
+
 var builder = WebApplication.CreateBuilder(args);
 
-// Add services to the container.
-// Learn more about configuring OpenAPI at https://aka.ms/aspnet/openapi
-builder.Services.AddOpenApi();
+builder.Services.AddHttpClient<IPaymentPartner, RestPaymentPartner>(http =>
+{
+    http.BaseAddress = new Uri(builder.Configuration["Partners:Rest:BaseUrl"]!);
+    http.Timeout = TimeSpan.FromSeconds(10);
+});
+builder.Services.AddTransient<PaymentProcessor>();
 
 var app = builder.Build();
 
-// Configure the HTTP request pipeline.
-if (app.Environment.IsDevelopment())
+app.MapPost("/payments", async (CreatePaymentRequest request, PaymentProcessor processor) =>
 {
-    app.MapOpenApi();
-}
+    Money amount;
+    try
+    {
+        amount = new Money(request.Amount, request.Currency);
+    }
+    catch (ArgumentException ex)
+    {
+        return Results.BadRequest(new { error = ex.Message });
+    }
 
-app.UseHttpsRedirection();
+    var payment = new Payment(Guid.NewGuid(), amount);
+    await processor.ProcessAsync(payment, CancellationToken.None);
 
-var summaries = new[]
-{
-    "Freezing", "Bracing", "Chilly", "Cool", "Mild", "Warm", "Balmy", "Hot", "Sweltering", "Scorching"
-};
-
-app.MapGet("/weatherforecast", () =>
-{
-    var forecast =  Enumerable.Range(1, 5).Select(index =>
-        new WeatherForecast
-        (
-            DateOnly.FromDateTime(DateTime.Now.AddDays(index)),
-            Random.Shared.Next(-20, 55),
-            summaries[Random.Shared.Next(summaries.Length)]
-        ))
-        .ToArray();
-    return forecast;
-})
-.WithName("GetWeatherForecast");
+    return Results.Ok(new { payment.Id, Status = payment.Status.ToString() });
+});
 
 app.Run();
 
-record WeatherForecast(DateOnly Date, int TemperatureC, string? Summary)
-{
-    public int TemperatureF => 32 + (int)(TemperatureC / 0.5556);
-}
+record CreatePaymentRequest(long Amount, string Currency);
