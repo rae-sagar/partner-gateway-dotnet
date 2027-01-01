@@ -29,21 +29,12 @@ builder.Services.AddHttpClient<SoapPaymentPartner>(http =>
 builder.Services.AddSingleton(TimeProvider.System);
 builder.Services.AddSingleton<PartnerCircuitBreakers>();
 
+var partnerOrder = config.GetSection("Partners:Order").Get<string[]>() ?? [];
+if (partnerOrder.Length == 0)
+    throw new InvalidOperationException("Partners:Order must list at least one partner.");
+
 builder.Services.AddTransient<IPaymentPartner>(services =>
-{
-    IPaymentPartner partner = config["Partners:Active"] switch
-    {
-        "rest" => services.GetRequiredService<RestPaymentPartner>(),
-        "soap" => services.GetRequiredService<SoapPaymentPartner>(),
-        var other => throw new InvalidOperationException($"Unknown partner '{other}'.")
-    };
-
-    var withRetries = new RetryingPaymentPartner(
-        partner, services.GetRequiredService<ILogger<RetryingPaymentPartner>>());
-
-    return new CircuitBreakingPaymentPartner(
-        withRetries, services.GetRequiredService<PartnerCircuitBreakers>());
-});
+    new PaymentRouter(partnerOrder.Select(name => CreatePartner(services, name)).ToList()));
 
 builder.Services.AddTransient<PaymentProcessor>();
 
@@ -77,15 +68,35 @@ app.MapPost("/payments", async (
     }
 
     var payment = new Payment(Guid.NewGuid(), amount);
-    await processor.ProcessAsync(payment, CancellationToken.None);
+    var result = await processor.ProcessAsync(payment, CancellationToken.None);
 
-    var response = JsonSerializer.Serialize(
-        new { id = payment.Id, status = payment.Status.ToString() });
+    var response = JsonSerializer.Serialize(new
+    {
+        id = payment.Id,
+        status = payment.Status.ToString(),
+        partner = result.Partner
+    });
     await store.CompleteAsync(key, response);
 
     return Results.Content(response, "application/json");
 });
 
 app.Run();
+
+static IPaymentPartner CreatePartner(IServiceProvider services, string name)
+{
+    IPaymentPartner partner = name switch
+    {
+        "rest" => services.GetRequiredService<RestPaymentPartner>(),
+        "soap" => services.GetRequiredService<SoapPaymentPartner>(),
+        _ => throw new InvalidOperationException($"Unknown partner '{name}'.")
+    };
+
+    var withRetries = new RetryingPaymentPartner(
+        partner, services.GetRequiredService<ILogger<RetryingPaymentPartner>>());
+
+    return new CircuitBreakingPaymentPartner(
+        withRetries, services.GetRequiredService<PartnerCircuitBreakers>());
+}
 
 record CreatePaymentRequest(long Amount, string Currency);

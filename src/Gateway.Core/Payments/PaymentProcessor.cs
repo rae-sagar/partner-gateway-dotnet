@@ -4,7 +4,7 @@ namespace Gateway.Core.Payments;
 
 public sealed class PaymentProcessor(IPaymentPartner partner)
 {
-    public async Task ProcessAsync(Payment payment, CancellationToken ct)
+    public async Task<ChargeResult> ProcessAsync(Payment payment, CancellationToken ct)
     {
         var result = await partner.ChargeAsync(payment, ct);
 
@@ -20,6 +20,7 @@ public sealed class PaymentProcessor(IPaymentPartner partner)
                 payment.MarkFailed();
                 break;
         }
+
+        return result;
     }
 }
-
