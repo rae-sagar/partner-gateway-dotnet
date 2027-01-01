@@ -1,6 +1,7 @@
 <Solution>
   <Folder Name="/partners/">
     <Project Path="partners/FakePartner.Rest/FakePartner.Rest.csproj" />
+    <Project Path="partners/FakePartner.Soap/FakePartner.Soap.csproj" />
   </Folder>
   <Folder Name="/src/">
     <Project Path="src/Gateway.Api/Gateway.Api.csproj" />

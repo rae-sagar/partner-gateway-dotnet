@@ -3,12 +3,27 @@ using Gateway.Core.Payments;
 using Gateway.Infrastructure.Partners;
 
 var builder = WebApplication.CreateBuilder(args);
+var config = builder.Configuration;
 
-builder.Services.AddHttpClient<IPaymentPartner, RestPaymentPartner>(http =>
+builder.Services.AddHttpClient<RestPaymentPartner>(http =>
 {
-    http.BaseAddress = new Uri(builder.Configuration["Partners:Rest:BaseUrl"]!);
+    http.BaseAddress = new Uri(config["Partners:Rest:BaseUrl"]!);
     http.Timeout = TimeSpan.FromSeconds(10);
 });
+
+builder.Services.AddHttpClient<SoapPaymentPartner>(http =>
+{
+    http.BaseAddress = new Uri(config["Partners:Soap:BaseUrl"]!);
+    http.Timeout = TimeSpan.FromSeconds(10);
+});
+
+builder.Services.AddTransient<IPaymentPartner>(services => config["Partners:Active"] switch
+{
+    "rest" => services.GetRequiredService<RestPaymentPartner>(),
+    "soap" => services.GetRequiredService<SoapPaymentPartner>(),
+    var other => throw new InvalidOperationException($"Unknown partner '{other}'.")
+});
+
 builder.Services.AddTransient<PaymentProcessor>();
 
 var app = builder.Build();
