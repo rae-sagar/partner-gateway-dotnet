@@ -4,6 +4,8 @@ using Gateway.Core.Partners;
 using Gateway.Core.Payments;
 using Gateway.Infrastructure.Idempotency;
 using Gateway.Infrastructure.Partners;
+using Gateway.Infrastructure.Payments;
+using Gateway.Infrastructure.Webhooks;
 using Microsoft.AspNetCore.Mvc;
 using StackExchange.Redis;
 
@@ -13,6 +15,7 @@ var config = builder.Configuration;
 builder.Services.AddSingleton<IConnectionMultiplexer>(_ =>
     ConnectionMultiplexer.Connect(config["Redis:Connection"]!));
 builder.Services.AddSingleton<IIdempotencyStore, RedisIdempotencyStore>();
+builder.Services.AddSingleton<IPaymentStore, RedisPaymentStore>();
 
 builder.Services.AddHttpClient<RestPaymentPartner>(http =>
 {
@@ -28,6 +31,7 @@ builder.Services.AddHttpClient<SoapPaymentPartner>(http =>
 
 builder.Services.AddSingleton(TimeProvider.System);
 builder.Services.AddSingleton<PartnerCircuitBreakers>();
+builder.Services.AddSingleton<WebhookVerifier>();
 
 var partnerOrder = config.GetSection("Partners:Order").Get<string[]>() ?? [];
 if (partnerOrder.Length == 0)
@@ -44,6 +48,7 @@ app.MapPost("/payments", async (
     [FromHeader(Name = "Idempotency-Key")] string? key,
     CreatePaymentRequest request,
     IIdempotencyStore store,
+    IPaymentStore payments,
     PaymentProcessor processor) =>
 {
     if (string.IsNullOrWhiteSpace(key))
@@ -68,17 +73,82 @@ app.MapPost("/payments", async (
     }
 
     var payment = new Payment(Guid.NewGuid(), amount);
+    await payments.AddAsync(payment);
+
     var result = await processor.ProcessAsync(payment, CancellationToken.None);
+    if (payment.Status != PaymentStatus.Pending)
+        await payments.TrySettleAsync(payment.Id, payment.Status);
+
+    var status = await payments.GetStatusAsync(payment.Id);
 
     var response = JsonSerializer.Serialize(new
     {
         id = payment.Id,
-        status = payment.Status.ToString(),
+        status = status.ToString(),
         partner = result.Partner
     });
     await store.CompleteAsync(key, response);
 
     return Results.Content(response, "application/json");
+});
+
+app.MapGet("/payments/{id:guid}", async (Guid id, IPaymentStore payments) =>
+{
+    var status = await payments.GetStatusAsync(id);
+    return status is null
+        ? Results.NotFound()
+        : Results.Ok(new { id, status = status.ToString() });
+});
+
+app.MapPost("/webhooks/{partner}", async (
+    string partner,
+    [FromHeader(Name = "X-Timestamp")] string? timestamp,
+    [FromHeader(Name = "X-Signature")] string? signature,
+    HttpRequest request,
+    WebhookVerifier verifier,
+    IPaymentStore payments,
+    ILogger<WebhookVerifier> logger) =>
+{
+    var secret = config[$"Webhooks:Secrets:{partner}"];
+    if (string.IsNullOrEmpty(secret))
+        return Results.NotFound();
+
+    using var reader = new StreamReader(request.Body);
+    var body = await reader.ReadToEndAsync();
+
+    if (!verifier.IsValid(secret, timestamp, signature, body))
+        return Results.Unauthorized();
+
+    WebhookMessage? message;
+    try
+    {
+        message = JsonSerializer.Deserialize<WebhookMessage>(body, JsonSerializerOptions.Web);
+    }
+    catch (JsonException)
+    {
+        return Results.BadRequest();
+    }
+
+    PaymentStatus? newStatus = message?.Status switch
+    {
+        "paid" => PaymentStatus.Paid,
+        "failed" => PaymentStatus.Failed,
+        _ => null
+    };
+
+    if (message is null || newStatus is null || string.IsNullOrWhiteSpace(message.EventId))
+        return Results.BadRequest();
+
+    if (await payments.GetStatusAsync(message.Reference) is null)
+        return Results.NotFound();
+
+    var changed = await payments.TrySettleAsync(
+        message.Reference, newStatus.Value, $"{partner}:{message.EventId}");
+
+    logger.LogInformation("Webhook {EventId} from {Partner}: {Result}.",
+        message.EventId, partner, changed ? $"payment is now {newStatus}" : "ignored, repeated event or already settled");
+
+    return Results.Ok();
 });
 
 app.Run();
@@ -100,3 +170,5 @@ static IPaymentPartner CreatePartner(IServiceProvider services, string name)
 }
 
 record CreatePaymentRequest(long Amount, string Currency);
+record WebhookMessage(string? EventId, Guid Reference, string? Status);
+
